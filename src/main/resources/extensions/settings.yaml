@@ -25,6 +25,19 @@ spec:
           label: 代理接口地址
           help: 选填。留空直连微信官方接口；无固定公网 IP 时可填自建反向代理地址（见 README）
           value: ""
+        - $formkit: attachment
+          name: defaultCover
+          label: 默认封面
+          help: 仅当文章未设置封面时使用；可选附件或直接输入图片 URL
+          value: ""
+          accepts:
+            - "image/jpeg"
+            - "image/png"
+            - "image/gif"
+            - "image/bmp"
+            - "image/webp"
+          width: 10rem
+          aspectRatio: 16/9
         - $formkit: text
           name: author
           label: 默认作者

@@ -86,3 +86,4 @@ application-local.properties
 /.agents/
 /.claude/
 /.vscode/
+/docs/

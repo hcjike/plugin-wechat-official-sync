@@ -397,6 +397,52 @@ class WechatSyncServiceTest {
     }
 
     @Test
+    void validateUsesDefaultCoverWhenArticleHasNoCover() throws Exception {
+        ReactiveExtensionClient client = mock(ReactiveExtensionClient.class);
+        when(client.fetch(eq(ConfigMap.class), eq(SystemSetting.SYSTEM_CONFIG)))
+            .thenReturn(Mono.empty());
+        Secret secret = new Secret();
+        secret.setStringData(Map.of(WechatSetting.APP_SECRET_KEY, "s3cret"));
+        when(client.fetch(eq(Secret.class), eq("wechat-app-secret"))).thenReturn(Mono.just(secret));
+        WechatSyncService validateService =
+            syncService(null, client, mock(ExternalUrlSupplier.class));
+
+        WechatSetting setting = new WechatSetting();
+        setting.setAppId("wx123456");
+        setting.setAppSecretName("wechat-app-secret");
+        setting.setDefaultCover("https://cdn.example.com/default-cover.png");
+
+        List<String> errors = validateService.validate(new SyncRequest(), setting).block();
+
+        assertThat(errors).isEmpty();
+    }
+
+    @Test
+    void validatePrefersArticleCoverOverDefaultCover() throws Exception {
+        ReactiveExtensionClient client = mock(ReactiveExtensionClient.class);
+        when(client.fetch(eq(ConfigMap.class), eq(SystemSetting.SYSTEM_CONFIG)))
+            .thenReturn(Mono.empty());
+        Secret secret = new Secret();
+        secret.setStringData(Map.of(WechatSetting.APP_SECRET_KEY, "s3cret"));
+        when(client.fetch(eq(Secret.class), eq("wechat-app-secret"))).thenReturn(Mono.just(secret));
+        // 未配置外部访问地址：文章相对封面无法补全，此时不应回退默认封面掩盖问题
+        WechatSyncService validateService =
+            syncService(null, client, mock(ExternalUrlSupplier.class));
+
+        SyncRequest request = new SyncRequest();
+        request.setCover("/upload/cover.png");
+        WechatSetting setting = new WechatSetting();
+        setting.setAppId("wx123456");
+        setting.setAppSecretName("wechat-app-secret");
+        setting.setDefaultCover("https://cdn.example.com/default-cover.png");
+
+        List<String> errors = validateService.validate(request, setting).block();
+
+        assertThat(errors).hasSize(1);
+        assertThat(errors.get(0)).contains("无法解析封面图地址");
+    }
+
+    @Test
     void validateReportsMissingAppSecret() throws Exception {
         ReactiveExtensionClient client = mock(ReactiveExtensionClient.class);
         when(client.fetch(eq(ConfigMap.class), eq(SystemSetting.SYSTEM_CONFIG)))
@@ -453,6 +499,51 @@ class WechatSyncServiceTest {
 
     /** 封面图地址（绝对地址，提交时无需外部访问地址兜底）。 */
     private static final String COVER_URL = BASE_URL + "/upload/cover.png";
+
+    @Test
+    void createDraftUsesDefaultCoverWhenArticleHasNoCover() {
+        WechatMpClient client = mock(WechatMpClient.class);
+        stubCoverUpload(client, "MEDIA-DEFAULT");
+        when(client.addDraft(eq(API_BASE), eq("TOKEN"), any())).thenReturn(Mono.just("DRAFT-1"));
+        WechatSetting setting = new WechatSetting();
+        setting.setAppId(APP_ID);
+        setting.setDefaultCover(COVER_URL);
+        SyncRequest request = new SyncRequest();
+        request.setTitle("无封面文章");
+        request.setContent("<p>正文</p>");
+
+        WechatSyncService.DraftResult result = syncService(client, null, null)
+            .createDraft(API_BASE, setting, "TOKEN", request, new BeautifySetting(),
+                BASE_URL + "/archives/no-cover", BASE_URL, null)
+            .block();
+
+        assertThat(result).isNotNull();
+        assertThat(result.mediaId()).isEqualTo("DRAFT-1");
+        verify(client).download(COVER_URL);
+    }
+
+    @Test
+    void createDraftKeepsArticleCoverWhenDefaultCoverConfigured() {
+        WechatMpClient client = mock(WechatMpClient.class);
+        stubCoverUpload(client, "MEDIA-ARTICLE");
+        when(client.addDraft(eq(API_BASE), eq("TOKEN"), any())).thenReturn(Mono.just("DRAFT-1"));
+        WechatSetting setting = new WechatSetting();
+        setting.setAppId(APP_ID);
+        setting.setDefaultCover("https://cdn.example.com/default-cover.png");
+        SyncRequest request = new SyncRequest();
+        request.setTitle("有封面文章");
+        request.setCover(COVER_URL);
+        request.setContent("<p>正文</p>");
+
+        WechatSyncService.DraftResult result = syncService(client, null, null)
+            .createDraft(API_BASE, setting, "TOKEN", request, new BeautifySetting(),
+                BASE_URL + "/archives/has-cover", BASE_URL, null)
+            .block();
+
+        assertThat(result).isNotNull();
+        verify(client).download(COVER_URL);
+        verify(client, never()).download("https://cdn.example.com/default-cover.png");
+    }
 
     @Test
     void retriesDraftOnceWithReuploadedCoverWhenThumbMediaIdIsInvalid() {

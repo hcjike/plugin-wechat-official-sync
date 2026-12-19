@@ -220,7 +220,7 @@ public class WechatSyncService {
         if (!hasAppId && !hasSecretName) {
             // AppID 与 AppSecret 都未配置：合并为一条提示，避免两条几乎相同的消息
             errors.add("插件尚未配置微信公众号信息，请先在插件设置中配置 AppID / AppSecret");
-            return collectCoverIssues(request, errors);
+            return collectCoverIssues(request, cfg, errors);
         }
         if (!hasAppId) {
             errors.add("请先在插件设置中配置公众号 AppID");
@@ -230,7 +230,7 @@ public class WechatSyncService {
                 if (!issue.isEmpty()) {
                     errors.add(issue);
                 }
-                return collectCoverIssues(request, errors);
+                return collectCoverIssues(request, cfg, errors);
             });
     }
 
@@ -288,16 +288,29 @@ public class WechatSyncService {
      * 封面预检：封面缺失或无法解析为绝对地址时追加问题，返回收集的问题列表
      * （与提交时的封面校验同一规则，见 {@link #uploadCover}）。
      */
-    private Mono<List<String>> collectCoverIssues(SyncRequest request, List<String> errors) {
+    private Mono<List<String>> collectCoverIssues(SyncRequest request, WechatSetting setting,
+        List<String> errors) {
         return resolveExternalBaseUrl().map(baseUrl -> {
-            String cover = request.getCover();
+            String cover = resolveCover(request, setting);
             if (isBlank(cover)) {
-                errors.add("当前文章未设置封面图，请先为文章设置封面后再同步");
+                errors.add("当前文章未设置封面图，且未配置默认封面，请为文章设置封面或在插件设置中配置默认封面");
             } else if (resolveUrl(cover, baseUrl) == null) {
                 errors.add("无法解析封面图地址「" + cover + "」，相对地址需先在 Halo 基本设置中配置「外部访问地址」");
             }
             return errors;
         });
+    }
+
+    /**
+     * 解析本次同步使用的封面地址：文章自身设置了封面时以文章封面为准，仅在文章没有封面时回退到
+     * 插件设置里的「默认封面」。
+     */
+    private static String resolveCover(SyncRequest request, WechatSetting setting) {
+        String cover = request.getCover();
+        if (!isBlank(cover)) {
+            return cover;
+        }
+        return setting == null ? cover : setting.getDefaultCover();
     }
 
     /**
@@ -602,13 +615,14 @@ public class WechatSyncService {
      */
     Mono<DraftResult> createDraft(String apiBase, WechatSetting setting, String token, SyncRequest request,
         BeautifySetting beautify, String sourceUrl, String baseUrl, String draftMediaId) {
-        return uploadCover(apiBase, setting.getAppId(), token, request.getCover(), baseUrl, false)
+        String cover = resolveCover(request, setting);
+        return uploadCover(apiBase, setting.getAppId(), token, cover, baseUrl, false)
             .doOnNext(thumbMediaId -> log.info("文章《{}》封面素材已就绪，thumb_media_id={}",
                 request.getTitle(), thumbMediaId))
             .flatMap(thumbMediaId -> prepareContent(apiBase, setting.getAppId(), token, request, beautify,
                     baseUrl)
-                .flatMap(content -> saveDraft(apiBase, setting, token, request, sourceUrl, thumbMediaId,
-                    content, baseUrl, draftMediaId)));
+                .flatMap(content -> saveDraft(apiBase, setting, token, request, cover, sourceUrl,
+                    thumbMediaId, content, baseUrl, draftMediaId)));
     }
 
     /**
@@ -634,18 +648,18 @@ public class WechatSyncService {
      * <p>其余错误（如频控 {@code 45011}）照原样抛出，不做无谓重试。</p>
      */
     private Mono<DraftResult> saveDraft(String apiBase, WechatSetting setting, String token,
-        SyncRequest request, String sourceUrl, String thumbMediaId, String content, String baseUrl,
-        String draftMediaId) {
+        SyncRequest request, String cover, String sourceUrl, String thumbMediaId, String content,
+        String baseUrl, String draftMediaId) {
         if (isBlank(draftMediaId)) {
             log.info("文章《{}》首次同步（没有已知草稿），直接新建草稿", request.getTitle());
-            return addDraftWithCoverRetry(apiBase, setting, token, request, sourceUrl, thumbMediaId,
-                content, baseUrl);
+            return addDraftWithCoverRetry(apiBase, setting, token, request, cover, sourceUrl,
+                thumbMediaId, content, baseUrl);
         }
         if (!setting.isUpdateExistingDraft()) {
             log.info("文章《{}》已关闭「重复同步更新草稿」，本次仍新建草稿（上次同步的草稿 {} 保持不变）",
                 request.getTitle(), draftMediaId);
-            return addDraftWithCoverRetry(apiBase, setting, token, request, sourceUrl, thumbMediaId,
-                content, baseUrl);
+            return addDraftWithCoverRetry(apiBase, setting, token, request, cover, sourceUrl,
+                thumbMediaId, content, baseUrl);
         }
         return wechatMpClient.draftExists(apiBase, token, draftMediaId)
             // 校验草稿出错（代理未转发 draft/get、限流、网络异常等）同样按「不存在」处理：
@@ -659,8 +673,8 @@ public class WechatSyncService {
                 if (!exists) {
                     log.info("文章《{}》上次同步的草稿 [{}] 已不存在，改为新建草稿", request.getTitle(),
                         draftMediaId);
-                    return addDraftWithCoverRetry(apiBase, setting, token, request, sourceUrl, thumbMediaId,
-                        content, baseUrl);
+                    return addDraftWithCoverRetry(apiBase, setting, token, request, cover, sourceUrl,
+                        thumbMediaId, content, baseUrl);
                 }
                 return updateDraft(apiBase, setting, token, request, sourceUrl, thumbMediaId, content,
                         draftMediaId)
@@ -669,7 +683,7 @@ public class WechatSyncService {
                     .onErrorResume(error -> isInvalidMediaId(error) || isGatewayRejected(error), error -> {
                         log.warn("文章《{}》更新草稿 [{}] 被拒（{}）：改为新建草稿", request.getTitle(),
                             draftMediaId, error.getMessage());
-                        return addDraftWithCoverRetry(apiBase, setting, token, request, sourceUrl,
+                        return addDraftWithCoverRetry(apiBase, setting, token, request, cover, sourceUrl,
                             thumbMediaId, content, baseUrl);
                     });
             });
@@ -680,10 +694,12 @@ public class WechatSyncService {
      * 返回草稿 media_id 与动作 {@link SyncRecord#DRAFT_ACTION_CREATE}。
      */
     private Mono<DraftResult> addDraftWithCoverRetry(String apiBase, WechatSetting setting, String token,
-        SyncRequest request, String sourceUrl, String thumbMediaId, String content, String baseUrl) {
+        SyncRequest request, String cover, String sourceUrl, String thumbMediaId, String content,
+        String baseUrl) {
         return addDraft(apiBase, setting, token, request, sourceUrl, thumbMediaId, content)
             .onErrorResume(WechatSyncService::isInvalidMediaId,
-                e -> retryWithFreshCover(apiBase, setting, token, request, baseUrl, sourceUrl, content, e))
+                e -> retryWithFreshCover(apiBase, setting, token, request, cover, baseUrl, sourceUrl,
+                    content, e))
             .map(mediaId -> DraftResult.created(mediaId));
     }
 
@@ -714,10 +730,11 @@ public class WechatSyncService {
      * 只重试一次：再次失败说明问题不在封面，按原错误抛出，不做无谓的重传。</p>
      */
     private Mono<String> retryWithFreshCover(String apiBase, WechatSetting setting, String token,
-        SyncRequest request, String baseUrl, String sourceUrl, String content, Throwable cause) {
+        SyncRequest request, String cover, String baseUrl, String sourceUrl, String content,
+        Throwable cause) {
         log.warn("文章《{}》创建草稿被拒（{}），判定封面素材已失效：重新上传封面后重试一次",
             request.getTitle(), cause.getMessage());
-        return uploadCover(apiBase, setting.getAppId(), token, request.getCover(), baseUrl, true)
+        return uploadCover(apiBase, setting.getAppId(), token, cover, baseUrl, true)
             .flatMap(thumbMediaId -> addDraft(apiBase, setting, token, request, sourceUrl, thumbMediaId,
                 content));
     }
@@ -770,7 +787,7 @@ public class WechatSyncService {
         String url = resolveUrl(cover, baseUrl);
         if (url == null) {
             String reason = isBlank(cover)
-                ? "当前文章未设置封面图"
+                ? "当前文章未设置封面图，且未配置默认封面"
                 : "无法解析封面图地址「" + SensitiveText.mask(cover)
                     + "」（相对地址需先在 Halo 基本设置中配置「外部访问地址」）";
             return Mono.error(new WechatApiException("微信公众号草稿必须包含封面图，但" + reason + "，请处理后重试"));
