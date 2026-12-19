@@ -43,6 +43,27 @@ class SettingsYamlTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void defaultCoverIsAttachmentFieldAboveAuthor() throws Exception {
+        Map<String, Object> form = formOf(loadSettings(), WechatSetting.GROUP);
+        Map<String, Object> field = formField(form, "defaultCover");
+
+        // 附件选择器：16:9 预览，接受微信支持的图片格式并额外支持 webp
+        assertThat(field).containsEntry("$formkit", "attachment");
+        assertThat(field).containsEntry("aspectRatio", "16/9");
+        assertThat(field).containsEntry("value", "");
+        assertThat((List<String>) field.get("accepts"))
+            .containsExactlyInAnyOrder("image/jpeg", "image/png", "image/gif", "image/bmp",
+                "image/webp");
+
+        // 位于「默认作者」上方
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> schema = (List<Map<String, Object>>) form.get("formSchema");
+        List<String> names = schema.stream().map(item -> String.valueOf(item.get("name"))).toList();
+        assertThat(names.indexOf("defaultCover")).isLessThan(names.indexOf("author"));
+    }
+
+    @Test
     void updateExistingDraftIsSwitchFieldEnabledByDefault() throws Exception {
         Map<String, Object> field = formField(formOf(loadSettings(), WechatSetting.GROUP),
             "updateExistingDraft");

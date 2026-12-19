@@ -45,6 +45,11 @@ public class WechatSetting {
      */
     private String baseUrl;
 
+    /**
+     * 默认封面：文章未设置封面时使用的封面图地址，可为相对路径或绝对 URL；文章自身有封面时不生效。
+     */
+    private String defaultCover;
+
     private String author;
 
     /**
