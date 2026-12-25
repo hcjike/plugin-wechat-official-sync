@@ -10,7 +10,9 @@ metadata:
     # 在权限列表中归组展示
     rbac.authorization.halo.run/module: "微信公众号同步"
     # 权限的友好显示名称
-    rbac.authorization.halo.run/display-name: "发布到微信公众号"
+    rbac.authorization.halo.run/display-name: "同步到微信公众号"
+    # 权限说明：Halo 2.28 起在角色管理和个人访问令牌的权限选择器中展示
+    rbac.authorization.halo.run/description: "将文章同步到微信公众号草稿箱，支持同步前预览与重复同步更新草稿"
     # UI 权限：前端据此控制「同步到微信公众号」操作项是否展示
     rbac.authorization.halo.run/ui-permissions: |
       ["plugin:plugin-wechat-official-sync:post:sync"]
