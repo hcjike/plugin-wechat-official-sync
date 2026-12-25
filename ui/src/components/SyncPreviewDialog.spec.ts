@@ -1,11 +1,18 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { refreshLocale } from '../i18n'
 import SyncPreviewDialog from './SyncPreviewDialog.vue'
 
 // @halo-dev/components 依赖 Halo 运行时的 peer（如 @vueuse/core），测试环境没有、也不需要真实实现
 vi.mock('@halo-dev/components', () => ({
   Toast: { success: vi.fn(), error: vi.fn() },
   VButton: { template: '<button><slot /></button>' },
+  VDrawer: {
+    props: ['visible'],
+    template: '<div class="v-drawer-stub"><slot name="title" /><slot /><slot name="footer" /></div>',
+  },
+  VSkeleton: { template: '<div class="v-skeleton-stub"></div>' },
+  VSkeletonText: { template: '<div class="v-skeleton-text-stub"></div>' },
 }))
 
 /** 构造预览正文：count 个顶层段落（每个 <p> 一个顶层节点），便于断言分块数量。 */
@@ -76,7 +83,7 @@ function mountDialog(content: string) {
       confirmSync: async () => true,
     },
     global: {
-      stubs: { VButton: true },
+      stubs: { VButton: true, VDrawer: false, VSkeleton: true, VSkeletonText: true },
     },
   })
 }
@@ -89,6 +96,8 @@ function renderedParagraphs(host: HTMLElement) {
 describe('SyncPreviewDialog', () => {
   beforeEach(() => {
     observers = []
+    document.cookie = 'language=zh-CN; path=/'
+    refreshLocale()
     vi.stubGlobal('IntersectionObserver', MockObserver)
   })
 
@@ -130,6 +139,17 @@ describe('SyncPreviewDialog', () => {
 
     expect(img?.getAttribute('loading')).toBe('lazy')
     expect(img?.getAttribute('decoding')).toBe('async')
+    wrapper.unmount()
+  })
+
+  it('按当前语言渲染预览文案', async () => {
+    document.cookie = 'language=en; path=/'
+    refreshLocale()
+    const wrapper = mountDialog(buildHtml(1))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Sync preview')
+    expect(wrapper.text()).toContain('Confirm sync')
     wrapper.unmount()
   })
 

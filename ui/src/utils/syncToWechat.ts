@@ -2,6 +2,7 @@ import { axiosInstance, consoleApiClient, type ListedPost } from '@halo-dev/api-
 import { Toast } from '@halo-dev/components'
 import { createApp } from 'vue'
 import SyncPreviewDialog from '../components/SyncPreviewDialog.vue'
+import { t } from '../i18n'
 import { loadRecords, setLocalRecord } from '../api/syncStatus'
 
 const SYNC_URL = '/apis/api.wechat-sync.halo.run/v1alpha1/sync'
@@ -42,7 +43,7 @@ function digestOf(post: ListedPost): string {
 /**
  * 提取上送给服务端的文章字段：预览与提交共用同一来源，保证两者展示 / 提交的元信息一致。
  */
-function syncFieldsOf(post: ListedPost) {
+export function syncFieldsOf(post: ListedPost) {
   return {
     postName: post.post.metadata.name,
     title: post.post.spec?.title || '',
@@ -57,7 +58,7 @@ function syncFieldsOf(post: ListedPost) {
 /**
  * 拉取文章渲染后的正文 HTML（content 字段），缺失时回退到 raw。
  */
-async function fetchRenderedContent(post: ListedPost): Promise<string> {
+export async function fetchRenderedContent(post: ListedPost): Promise<string> {
   const postName = post.post.metadata.name
   const { data } = await consoleApiClient.content.post.fetchPostHeadContent({ name: postName })
   return data?.content || data?.raw || ''
@@ -90,7 +91,7 @@ async function fetchPreview(post: ListedPost, content: string): Promise<PreviewP
  * 预检接口自身不可用（如网络异常、旧角色未授予 validate 权限的 403）时按通过处理：
  * 预检只是提前提示、尽力而为，服务端在提交同步时仍会兜底校验，不能因预检故障阻断同步。
  */
-async function fetchValidationErrors(post: ListedPost): Promise<string[]> {
+export async function fetchValidationErrors(post: ListedPost): Promise<string[]> {
   try {
     const { data } = await axiosInstance.post<{ errors?: string[] }>(VALIDATE_URL, syncFieldsOf(post))
     return Array.isArray(data?.errors) ? data.errors : []
@@ -102,7 +103,7 @@ async function fetchValidationErrors(post: ListedPost): Promise<string[]> {
 /**
  * 提交同步任务。
  */
-async function submitSync(post: ListedPost, content: string) {
+export async function submitSync(post: ListedPost, content: string) {
   const postName = post.post.metadata.name
   await axiosInstance.post(SYNC_URL, {
     ...syncFieldsOf(post),
@@ -113,7 +114,7 @@ async function submitSync(post: ListedPost, content: string) {
   // 图片时上传耗时会超出固定次数的延时刷新，必须轮询才能捕获真正的结果
   setLocalRecord(postName, {
     status: 'PENDING',
-    message: '同步任务已提交，正在处理…',
+    message: t('sync.submittedPending'),
     time: new Date().toISOString(),
   })
   void loadRecords(true)
@@ -122,7 +123,7 @@ async function submitSync(post: ListedPost, content: string) {
 /**
  * 提取服务端返回的错误提示（如「该文章正在同步中」的 409），结构不符时返回空串。
  */
-function serverErrorMessage(error: unknown): string {
+export function serverErrorMessage(error: unknown): string {
   const message = (error as { response?: { data?: { message?: unknown } } })?.response?.data?.message
   return typeof message === 'string' ? message : ''
 }
@@ -133,21 +134,21 @@ function serverErrorMessage(error: unknown): string {
  * 弹窗先展示美化后的正文（上传到公众号后的大致效果），用户确认后才提交同步任务；取消则直接关闭、不提交。
  *
  * 弹窗用 createApp 命令式挂载到 body：操作项组件被 Halo 渲染在下拉菜单的 popper 内，
- * 点击菜单项后 popper 会立即关闭，内嵌的 VModal（默认不 Teleport 到 body）会一并不可见；
- * 挂载到 body 的弹窗不受 popper 影响，行为与 Dialog 命令式 API 一致。
+ * 点击菜单项后 popper 会立即关闭，弹窗需挂载到 body 独立存在；Halo 2.28 的 VDrawer 默认也会
+ * Teleport 到 body，行为与 Dialog 命令式 API 一致。
  */
 export async function confirmSyncToWechat(post: ListedPost) {
   if (!post?.post?.metadata?.name) {
-    Toast.error('无法获取文章信息，请刷新页面后重试')
+    Toast.error(t('sync.missingPost'))
     return
   }
   // 基础预检：不通过时直接提示错误并中止，不进入预览与同步流程
   const errors = await fetchValidationErrors(post)
   if (errors.length > 0) {
-    Toast.error(errors.join('；'))
+    Toast.error(errors.join(t('common.errorSeparator')))
     return
   }
-  const title = post.post.spec?.title || '（无标题）'
+  const title = post.post.spec?.title || t('common.untitled')
   // 预览与提交共用同一份正文快照：预览加载成功即缓存，提交时优先复用，避免两次请求内容不一致
   let content = ''
   const loadPreview = async () => {
@@ -157,11 +158,11 @@ export async function confirmSyncToWechat(post: ListedPost) {
   const confirmSync = async (): Promise<boolean> => {
     try {
       await submitSync(post, content || (await fetchRenderedContent(post)))
-      Toast.success('同步任务已提交，请稍后前往公众号草稿箱查看')
+      Toast.success(t('sync.submitted'))
       return true
     } catch (e) {
       // 服务端拒绝提交（如同步中重复提交）时会返回带 message 的错误体，优先展示
-      Toast.error(serverErrorMessage(e) || '提交同步任务失败，请检查插件配置或服务端日志')
+      Toast.error(serverErrorMessage(e) || t('sync.failed'))
       return false
     }
   }

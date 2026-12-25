@@ -15,7 +15,7 @@ repositories {
 }
 
 dependencies {
-    implementation platform('run.halo.tools.platform:plugin:2.26.0')
+    implementation platform('run.halo.tools.platform:plugin:2.28.0')
     compileOnly 'run.halo.app:api'
     // 只用 compileOnly：API 与 MCP SDK 均由 mcp-server 插件在运行时提供，
     // 绝不能打进本插件（否则与 MCP Server 的类加载器冲突）
@@ -56,7 +56,7 @@ tasks.named('generatePluginComponentsIdx') {
 }
 
 halo {
-    version = '2.26'
+    version = '2.28'
 }
 
 // 用 Sync 而非 Copy：vite 产物文件名带内容 hash，Copy 不会删除上一次的旧文件，
