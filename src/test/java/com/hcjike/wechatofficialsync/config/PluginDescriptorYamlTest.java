@@ -38,7 +38,7 @@ class PluginDescriptorYamlTest {
 
         assertThat(annotations)
             .containsEntry("rbac.authorization.halo.run/module", "微信公众号同步")
-            .containsEntry("rbac.authorization.halo.run/display-name", "发布到微信公众号");
+            .containsEntry("rbac.authorization.halo.run/display-name", "同步到微信公众号");
         assertThat(String.valueOf(annotations.get("rbac.authorization.halo.run/ui-permissions")).trim())
             .isEqualTo("[\"plugin:plugin-wechat-official-sync:post:sync\"]");
         assertThat(String.valueOf(annotations.get("rbac.authorization.halo.run/description")))
